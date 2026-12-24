@@ -60,3 +60,13 @@ func Comment(command Command, input, exitCode, workspace, detailsState string) (
 
 	return buf.String(), nil
 }
+
+// IsCommentFor reports whether body is a comment this action posted for command
+// on workspace. Both must match: callers that run one job per directory pass the
+// directory as the workspace, and a job must not delete another job's comment.
+// Only the title line counts, so plan output that quotes a title never matches.
+func IsCommentFor(body string, command Command, workspace string) bool {
+	title, _, _ := strings.Cut(body, "\n")
+	return strings.HasPrefix(title, fmt.Sprintf("### Terraform `%s` ", command)) &&
+		strings.HasSuffix(strings.TrimSpace(title), fmt.Sprintf(" for Workspace: `%s`", workspace))
+}
