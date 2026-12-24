@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strings"
 
 	"github.com/google/go-github/v60/github"
 	"go.uber.org/zap"
@@ -35,24 +34,39 @@ func New(token string) *Client {
 	}
 }
 
-func (c *Client) DeleteExistingComment(ctx context.Context, owner, repo string, prNumber int, searchPattern string) (bool, error) {
+// DeleteExistingComments deletes every PR comment that match accepts and returns
+// how many it deleted. It reads all pages: the API returns 30 comments at a time.
+func (c *Client) DeleteExistingComments(ctx context.Context, owner, repo string, prNumber int, match func(body string) bool) (int, error) {
 	if c.gh == nil {
-		return false, fmt.Errorf("GitHub client not initialized - token may be missing")
+		return 0, fmt.Errorf("GitHub client not initialized - token may be missing")
 	}
 
-	comments, _, err := c.gh.Issues.ListComments(ctx, owner, repo, prNumber, nil)
-	if err != nil {
-		return false, fmt.Errorf("failed to list comments: %w", err)
+	// List everything before deleting: deleting while paging shifts later pages.
+	var ids []int64
+	opts := &github.IssueListCommentsOptions{ListOptions: github.ListOptions{PerPage: 100}}
+	for {
+		comments, resp, err := c.gh.Issues.ListComments(ctx, owner, repo, prNumber, opts)
+		if err != nil {
+			return 0, fmt.Errorf("failed to list comments: %w", err)
+		}
+		for _, comment := range comments {
+			if match(comment.GetBody()) {
+				ids = append(ids, comment.GetID())
+			}
+		}
+		if resp.NextPage == 0 {
+			break
+		}
+		opts.Page = resp.NextPage
 	}
 
-	for _, comment := range comments {
-		if comment.Body != nil && strings.Contains(*comment.Body, searchPattern) {
-			_, err = c.gh.Issues.DeleteComment(ctx, owner, repo, *comment.ID)
-			return err == nil, err
+	for i, id := range ids {
+		if _, err := c.gh.Issues.DeleteComment(ctx, owner, repo, id); err != nil {
+			return i, fmt.Errorf("failed to delete comment %d: %w", id, err)
 		}
 	}
 
-	return false, nil
+	return len(ids), nil
 }
 
 func (c *Client) PostPRComment(ctx context.Context, owner, repo string, prNumber int, body string) error {

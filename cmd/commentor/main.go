@@ -187,15 +187,14 @@ func main() {
 	// Ensure scanner goroutines have finished writing before reading output
 	wg.Wait()
 
-	searchPattern := fmt.Sprintf("### Terraform `%s`", args.Command)
-	ok, err := client.DeleteExistingComment(ctx, event.Repository.Owner.Login, event.Repository.Name, event.PullRequest.Number, searchPattern)
+	deleted, err := client.DeleteExistingComments(ctx, event.Repository.Owner.Login, event.Repository.Name, event.PullRequest.Number, func(body string) bool {
+		return terraform.IsCommentFor(body, command, cfg.TerraformWorkspace)
+	})
 	if err != nil {
-		logger.Warn("Error checking for existing comments", zap.Error(err))
+		logger.Warn("Error deleting existing comments", zap.Error(err))
 	}
 
-	if ok {
-		logger.Debug("Deleted existing comment")
-	}
+	logger.Debug("Deleted existing comments", zap.Int("count", deleted))
 
 	// Create a comment body based on command
 	comment, err := terraform.Comment(command, output.String(), exitCode, cfg.TerraformWorkspace, cfg.DetailsState)
